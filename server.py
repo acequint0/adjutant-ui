@@ -14,6 +14,7 @@ import secrets
 import shutil
 import signal
 import struct
+import sys
 import fcntl
 import termios
 import threading
@@ -98,6 +99,35 @@ def load_state() -> dict[str, Any] | None:
     except OSError:
         return None
     return data
+
+
+def is_elevated() -> bool:
+    try:
+        return os.geteuid() == 0
+    except AttributeError:
+        return False
+
+
+def relaunch_argv(cli_args: list[str]) -> list[str]:
+    extra = list(cli_args)
+    if "--elevated" not in extra:
+        extra.insert(0, "--elevated")
+    return extra
+
+
+def should_relaunch_elevated(want_flag: bool, elevated: bool) -> bool:
+    return bool(want_flag) and not bool(elevated)
+
+
+def should_replace_server(require_elevated: bool, state_elevated: bool) -> bool:
+    return bool(require_elevated) and not bool(state_elevated)
+
+
+def relaunch_elevated(cli_args: list[str]) -> None:
+    """Re-exec under sudo -E so adjutant and Grok run as root."""
+    sudo = shutil.which("sudo") or "sudo"
+    script = str(Path(__file__).resolve())
+    os.execvp(sudo, [sudo, "-E", sys.executable, script, *relaunch_argv(cli_args)])
 
 
 def save_state(data: dict[str, Any]) -> None:
@@ -322,6 +352,7 @@ class ConsoleServer:
                 "port": self.port,
                 "bind": self.bind,
                 "token": self.token,
+                "elevated": is_elevated(),
             }
         )
 
@@ -1277,17 +1308,19 @@ def health_ok(state: dict[str, Any]) -> bool:
         return False
 
 
-def stop_server() -> None:
+def stop_server(*, quiet: bool = False) -> None:
     state = load_state()
     if not state:
-        print("adjutant: console is not running")
+        if not quiet:
+            print("adjutant: console is not running")
         return
     pid = state["pid"]
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError:
         clear_state()
-        print("adjutant: stale process cleared")
+        if not quiet:
+            print("adjutant: stale process cleared")
         return
     for _ in range(30):
         try:
@@ -1301,7 +1334,8 @@ def stop_server() -> None:
         except OSError:
             pass
     clear_state()
-    print("adjutant: console stopped")
+    if not quiet:
+        print("adjutant: console stopped")
 
 
 def start_daemon(bind: str, port: int) -> dict[str, Any]:
@@ -1334,11 +1368,16 @@ def sys_executable() -> str:
     return sys.executable
 
 
-def ensure_server(bind: str, port: int) -> dict[str, Any]:
+def ensure_server(bind: str, port: int, require_elevated: bool = False) -> dict[str, Any]:
+    if require_elevated and not is_elevated():
+        raise SystemExit("adjutant: an elevated console requires root (try adjutant --elevated)")
     state = load_state()
     if state and health_ok(state):
-        return state
-    if state:
+        if should_replace_server(require_elevated, bool(state.get("elevated"))):
+            stop_server(quiet=True)
+        else:
+            return state
+    elif state:
         clear_state()
     return start_daemon(bind, port)
 
@@ -1392,6 +1431,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--tui", action="store_true", help="classic terminal, no web UI")
     p.add_argument("--web", action="store_true", help="force the web console")
     p.add_argument("--shell", action="store_true", help="open a shell instead of grok")
+    p.add_argument(
+        "--elevated",
+        action="store_true",
+        help="re-exec with sudo -E so adjutant and Grok run as root",
+    )
     p.add_argument("--stop", action="store_true", help="stop the background console")
     p.add_argument("--status", action="store_true", help="print console status")
     p.add_argument("--version", action="store_true", help="print version and exit")
@@ -1428,8 +1472,11 @@ def main() -> None:
         return
     if args.version:
         ver_path = HERE / "VERSION"
-        ver = ver_path.read_text().strip() if ver_path.is_file() else "0.2.6"
+        ver = ver_path.read_text().strip() if ver_path.is_file() else "0.2.7"
         print(f"adjutant-ui {ver}")
+        return
+    if should_relaunch_elevated(args.elevated, is_elevated()):
+        relaunch_elevated(sys.argv[1:])
         return
     if args.stop:
         stop_server()
@@ -1437,7 +1484,10 @@ def main() -> None:
     if args.status:
         state = load_state()
         if state and health_ok(state):
-            print(f"online  pid={state['pid']}  http://{state['bind']}:{state['port']}")
+            el = "elevated" if state.get("elevated") else "unelevated"
+            print(
+                f"online  pid={state['pid']}  {el}  http://{state['bind']}:{state['port']}"
+            )
         else:
             print("offline")
         return
@@ -1462,7 +1512,8 @@ def main() -> None:
         return
 
     argv, mode = build_argv(args.shell, rest)
-    state = ensure_server(args.bind, args.port)
+    require_elevated = args.elevated or is_elevated()
+    state = ensure_server(args.bind, args.port, require_elevated=require_elevated)
     cwd = os.getcwd()
     alpha = post_session(state, cwd, argv, mode)
     beta = post_session(state, cwd, argv, mode)
@@ -1473,9 +1524,11 @@ def main() -> None:
     )
     if not args.no_browser:
         open_browser(url)
-    print(f"ADJUTANT ONLINE")
+    el = "ELEVATED" if is_elevated() or state.get("elevated") else "UNELEVATED"
+    print(f"ADJUTANT ONLINE  {el}")
     print(url)
     print("adjutant --stop   to shut down the console")
+    print("adjutant --elevated   to run adjutant and Grok as root")
 
 
 if __name__ == "__main__":

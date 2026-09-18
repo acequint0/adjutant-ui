@@ -1,6 +1,8 @@
-# Adjutant UI 0.2.6
+# Adjutant UI 0.2.7 (Linux)
 
 **A.UI** is the short name for Adjutant UI in docs and prompts. The two names are the same product. Commands, files, packages, and desktop launchers stay `adjutant` / `adjutant-ui`.
+
+Linux / Kali fork. Windows lives at [acequint0/adjutant-ui-windows](https://github.com/acequint0/adjutant-ui-windows).
 
 Web command console for Grok Build. `adjutant` opens a local browser window that wraps the Grok TUI in a terminal emulator.
 
@@ -96,6 +98,7 @@ sudo apt-get install -y ./dist/adjutant-ui_0.2.6_all.deb
 
 ```bash
 adjutant            # web console (Grok Build)
+adjutant --elevated # sudo -E so adjutant AND Grok run as root
 adjutant --imagine  # official Imagine UI on grok.com (4 versions to pick)
 adjutant --grok-web # grok.com chat
 adjutant --tui      # classic terminal
@@ -121,7 +124,8 @@ Install binds **Super+T** (Meta+T) to the web console when that shortcut is free
 
 | Version | Notes |
 |---|---|
-| **0.2.6** | ALPHA / BETA / OMEGA tabs, each with its own Grok terminal. NOPASSWD enable requires your password; disable does not. NOPASSWD utility window is half size. |
+| **0.2.7** | `adjutant --elevated` re-execs with `sudo -E` so Adjutant and Grok run as root. Will not attach to an unelevated console. Windows fork: [adjutant-ui-windows](https://github.com/acequint0/adjutant-ui-windows). |
+| 0.2.6 | ALPHA / BETA / OMEGA tabs, each with its own Grok terminal. NOPASSWD enable requires your password; disable does not. NOPASSWD utility window is half size. |
 | 0.2.5 | Grok's TUI inside Adjutant uses the Adjutant red HUD palette (16-color remap; does not change Grok outside Adjutant). |
 | 0.2.4 | First NOPASSWD click offers a separate desktop app. After install, the switch opens that app and mirrors its on/off state. |
 | 0.2.3 | Footer **NOPASSWD** toggle turns passwordless sudo on and off for the current user. |
