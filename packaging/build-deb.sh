@@ -17,6 +17,9 @@ mkdir -p "$(pwd)/dist"
 cp server.py VERSION "$DEST/usr/share/adjutant-ui/"
 cp -a www "$DEST/usr/share/adjutant-ui/"
 cp -a sudo_app "$DEST/usr/share/adjutant-ui/"
+if [[ -d skills ]]; then
+  cp -a skills "$DEST/usr/share/adjutant-ui/"
+fi
 install -m 0755 packaging/install-sudo-app.sh "$DEST/usr/share/adjutant-ui/install-sudo-app.sh"
 install -m 0755 packaging/uninstall-sudo-app.sh "$DEST/usr/share/adjutant-ui/uninstall-sudo-app.sh"
 chmod 755 "$DEST/usr/share/adjutant-ui/server.py"
@@ -86,6 +89,22 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q /usr/share/icons/hicolor || true
+fi
+SKILLS="/usr/share/adjutant-ui/skills"
+if [ -d "$SKILLS" ]; then
+  dest_home=""
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    dest_home=$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)
+  elif [ "$(id -u)" -ne 0 ]; then
+    dest_home="$HOME"
+  fi
+  if [ -n "$dest_home" ]; then
+    mkdir -p "$dest_home/.grok/skills"
+    cp -a "$SKILLS/." "$dest_home/.grok/skills/"
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+      chown -R "$SUDO_USER:$SUDO_USER" "$dest_home/.grok/skills" 2>/dev/null || true
+    fi
+  fi
 fi
 exit 0
 EOF

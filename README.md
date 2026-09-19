@@ -81,6 +81,8 @@ chmod +x install.sh
 
 No root needed. Files go to `~/.local`.
 
+Install also copies bundled Grok skills (currently `query-info`) into `~/.grok/skills/`. A prompt that starts with `Query` or `info` is then treated as a capability question, not a command. Uninstall leaves those skills in place.
+
 System-wide:
 
 ```bash

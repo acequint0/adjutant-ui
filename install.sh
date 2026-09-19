@@ -72,6 +72,23 @@ if [[ -d sudo_app ]]; then
   rm -rf "$SHARE/sudo_app"
   cp -a sudo_app "$SHARE/"
 fi
+_grok_home=""
+if [[ -d skills ]]; then
+  rm -rf "$SHARE/skills"
+  cp -a skills "$SHARE/"
+  _grok_home="$HOME"
+  if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    _grok_home="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
+  fi
+  if [[ -n "${_grok_home}" ]]; then
+    mkdir -p "${_grok_home}/.grok/skills"
+    cp -a skills/. "${_grok_home}/.grok/skills/"
+    if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+      chown -R "${SUDO_USER}:${SUDO_USER}" "${_grok_home}/.grok/skills" 2>/dev/null || true
+    fi
+    echo "Installed Grok skills into ${_grok_home}/.grok/skills"
+  fi
+fi
 if [[ -f packaging/install-sudo-app.sh ]]; then
   install -m 0755 packaging/install-sudo-app.sh "$SHARE/install-sudo-app.sh"
 fi
@@ -484,6 +501,9 @@ echo "Adjutant UI ${VERSION} installed."
 echo "  command : ${BIN}/adjutant"
 echo "  files   : ${SHARE}"
 echo "  grok    : ${AGENT:-not found (install Grok Build for the agent console)}"
+if [[ -n "${_grok_home}" && -d "${_grok_home}/.grok/skills/query-info" ]]; then
+  echo "  skills  : ${_grok_home}/.grok/skills (query-info)"
+fi
 echo
 echo "Launch:  adjutant"
 echo "Imagine: adjutant --imagine"
