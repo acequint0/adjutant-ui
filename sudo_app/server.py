@@ -411,7 +411,7 @@ def set_nolock(enabled: bool) -> dict[str, Any]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "adjutant-sudo/0.2.7"
+    server_version = "adjutant-sudo/0.2.8"
 
     def log_message(self, fmt: str, *args: object) -> None:
         return

@@ -1,27 +1,45 @@
 #!/usr/bin/env bash
-# Install Adjutant UI 0.2.7 from GitHub on Kali / Debian / Ubuntu / Mint.
+# Install Adjutant UI 0.2.8 from GitHub on Kali / Debian / Ubuntu / Mint.
+# This script only installs v0.2.8.
 #
 # User install (no root):
-#   curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.7/packaging/kali-install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.8/packaging/kali-install.sh | bash
+#
+# Also install the freebuff agent:
+#   curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.8/packaging/kali-install.sh | bash -s -- --freebuff
 #
 # System-wide:
-#   curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.7/packaging/kali-install.sh | sudo bash -s -- --system
+#   curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.8/packaging/kali-install.sh | sudo bash -s -- --system
 set -euo pipefail
 
 REPO="${ADJUTANT_REPO:-https://github.com/acequint0/adjutant-ui.git}"
-REF="${ADJUTANT_REF:-v0.2.7}"
+REF="v0.2.8"
 SRC="${ADJUTANT_SRC:-${HOME}/src/adjutant-ui}"
 SYSTEM=0
 PREFIX=""
+FREEBUFF_ARGS=()
+
+if [[ -n "${ADJUTANT_REF:-}" && "${ADJUTANT_REF}" != "v0.2.8" ]]; then
+  echo "This installer only installs Adjutant UI v0.2.8 (refused ${ADJUTANT_REF})." >&2
+  exit 1
+fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --system) SYSTEM=1; shift ;;
     --prefix) PREFIX="$2"; shift 2 ;;
-    --ref) REF="$2"; shift 2 ;;
+    --ref)
+      if [[ "$2" != "v0.2.8" ]]; then
+        echo "This installer only installs Adjutant UI v0.2.8 (refused $2)." >&2
+        exit 1
+      fi
+      shift 2
+      ;;
     --src) SRC="$2"; shift 2 ;;
+    --freebuff) FREEBUFF_ARGS+=(--freebuff); shift ;;
+    --no-freebuff) FREEBUFF_ARGS+=(--no-freebuff); shift ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '2,12p' "$0"
       exit 0
       ;;
     *)
@@ -54,11 +72,16 @@ fi
 
 mkdir -p "$(dirname "$SRC")"
 if [[ -d "$SRC/.git" ]]; then
-  git -C "$SRC" fetch --tags origin
+  git -C "$SRC" fetch --depth 1 origin "tag" "$REF"
   git -C "$SRC" checkout --force "$REF"
-  git -C "$SRC" pull --ff-only origin "$REF" 2>/dev/null || true
 else
   git clone --branch "$REF" --depth 1 "$REPO" "$SRC"
+fi
+
+got="$(tr -d '[:space:]' < "$SRC/VERSION" 2>/dev/null || true)"
+if [[ "$got" != "0.2.8" ]]; then
+  echo "Refused to install: $SRC/VERSION is '${got:-missing}', and this installer only installs 0.2.8." >&2
+  exit 1
 fi
 
 args=()
@@ -68,13 +91,15 @@ fi
 if [[ -n "$PREFIX" ]]; then
   args+=(--prefix "$PREFIX")
 fi
+if [[ ${#FREEBUFF_ARGS[@]} -gt 0 ]]; then
+  args+=("${FREEBUFF_ARGS[@]}")
+fi
 
 chmod +x "$SRC/install.sh"
 "$SRC/install.sh" "${args[@]}"
 
 echo
-echo "Adjutant UI 0.2.7 is installed from $REPO ($REF)."
-echo "On this machine later, pick up GitHub updates with:"
-echo "  ADJUTANT_REF=main $0"
-echo "or:"
-echo "  git -C $SRC pull && $SRC/install.sh"
+echo "Adjutant UI 0.2.8 is installed from $REPO ($REF)."
+echo "This installer only installs v0.2.8."
+echo "To also install the freebuff agent:"
+echo "  $SRC/install.sh --freebuff"

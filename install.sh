@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# Install the Adjutant web console for Grok Build on Debian-based systems
+# Install Adjutant UI 0.2.8 on Debian-based systems
 # (Debian, Ubuntu, Linux Mint, Kali Linux).
+# This script only installs 0.2.8.
 # Usage:
 #   ./install.sh              # user install to ~/.local  (no root)
 #   ./install.sh --prefix DIR
 #   sudo ./install.sh --system   # /usr/local
+#   ./install.sh --freebuff      # also npm install -g freebuff
+#   ./install.sh --no-freebuff   # do not ask and do not install freebuff
 set -euo pipefail
 
 cd "$(dirname "$0")"
-VERSION="$(cat VERSION 2>/dev/null || echo 0.2.7)"
+VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || true)"
+if [[ "$VERSION" != "0.2.8" ]]; then
+  echo "This installer only installs Adjutant UI 0.2.8 (VERSION is '${VERSION:-missing}')." >&2
+  exit 1
+fi
 SYSTEM=0
 PREFIX="${PREFIX:-}"
+FREEBUFF="ask"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --system) SYSTEM=1; shift ;;
     --prefix) PREFIX="$2"; shift 2 ;;
+    --freebuff) FREEBUFF="yes"; shift ;;
+    --no-freebuff) FREEBUFF="no"; shift ;;
     -h|--help)
-      sed -n '2,8p' "$0"
+      sed -n '2,11p' "$0"
       exit 0
       ;;
     *)
@@ -496,11 +506,48 @@ case ":$PATH:" in
     ;;
 esac
 
+freebuff_status="not installed"
+install_freebuff_agent() {
+  if command -v freebuff >/dev/null 2>&1; then
+    echo "freebuff agent is already installed."
+    freebuff_status="already installed"
+    return 0
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "freebuff agent was not installed: Node.js npm is not on PATH." >&2
+    echo "Install Node.js, then re-run: ./install.sh --freebuff" >&2
+    return 1
+  fi
+  echo "Installing freebuff agent (npm install -g freebuff)"
+  if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    sudo -u "$SUDO_USER" -H npm install -g --no-fund --no-audit freebuff
+  else
+    npm install -g --no-fund --no-audit freebuff
+  fi
+  freebuff_status="installed"
+}
+
+if [[ "$FREEBUFF" == "ask" ]]; then
+  if [[ -t 0 ]]; then
+    read -r -p "Also install the freebuff agent? [y/N] " reply
+    case "$reply" in
+      y|Y|yes|YES) FREEBUFF="yes" ;;
+      *) FREEBUFF="no" ;;
+    esac
+  else
+    FREEBUFF="no"
+  fi
+fi
+if [[ "$FREEBUFF" == "yes" ]]; then
+  install_freebuff_agent
+fi
+
 echo
 echo "Adjutant UI ${VERSION} installed."
 echo "  command : ${BIN}/adjutant"
 echo "  files   : ${SHARE}"
 echo "  grok    : ${AGENT:-not found (install Grok Build for the agent console)}"
+echo "  freebuff: ${freebuff_status}"
 if [[ -n "${_grok_home}" && -d "${_grok_home}/.grok/skills/query-info" ]]; then
   echo "  skills  : ${_grok_home}/.grok/skills (query-info)"
 fi
@@ -510,9 +557,12 @@ echo "Imagine: adjutant --imagine"
 echo "Classic: adjutant --tui"
 echo "Stop:    adjutant --stop"
 echo
-echo "Kali / another Debian machine — clone from GitHub:"
+echo "This installer only installs Adjutant UI 0.2.8."
+echo "Kali / another Debian machine — clone this version from GitHub:"
 echo "  git clone https://github.com/acequint0/adjutant-ui.git"
-echo "  cd adjutant-ui && git checkout v0.2.7 && ./install.sh"
+echo "  cd adjutant-ui && git checkout v0.2.8 && ./install.sh"
+echo "  ./install.sh --freebuff    # also install the freebuff agent"
 echo
 echo "Or one-liner:"
-echo "  curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.7/packaging/kali-install.sh | bash"
+echo "  curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.8/packaging/kali-install.sh | bash"
+echo "  curl -fsSL https://raw.githubusercontent.com/acequint0/adjutant-ui/v0.2.8/packaging/kali-install.sh | bash -s -- --freebuff"

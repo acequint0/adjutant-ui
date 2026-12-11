@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a tiny unsigned apt repo next to the .deb (for GitHub Releases).
 # Kali/Debian:
-#   echo 'deb [trusted=yes] https://github.com/acequint0/adjutant-ui/releases/latest/download/ ./' \
+#   echo 'deb [trusted=yes] https://github.com/acequint0/adjutant-ui/releases/download/v0.2.8/ ./' \
 #     | sudo tee /etc/apt/sources.list.d/adjutant.list
 set -euo pipefail
 cd "$(dirname "$0")/.."

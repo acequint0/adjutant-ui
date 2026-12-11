@@ -13,6 +13,7 @@ import pty
 import secrets
 import shutil
 import signal
+import subprocess
 import struct
 import sys
 import fcntl
@@ -29,7 +30,13 @@ PORT_DEFAULT = 4747
 UI_NAME = "adjutant-ui"
 LLAMAFILE_DEFAULT = "http://127.0.0.1:8080"
 LLAMAFILE_WAIT_DEFAULT = 90
+PROVIDER_GROK = "grok"
+PROVIDER_FREEBUFF = "freebuff"
+PROVIDERS = (PROVIDER_GROK, PROVIDER_FREEBUFF)
 _llamafile_start_lock = threading.Lock()
+_agent_lock = threading.Lock()
+_freebuff_cached: list[str] | None = None
+_freebuff_cached_ok = False
 
 HERE = Path(__file__).resolve().parent
 WWW = HERE / "www"
@@ -310,6 +317,7 @@ def spawn_pty(
     cols: int,
     rows: int,
     grok_palette: bool = False,
+    freebuff: bool = False,
 ) -> tuple[int, int]:
     pid, fd = pty.fork()
     if pid == 0:
@@ -318,6 +326,10 @@ def spawn_pty(
         except OSError:
             pass
         env = pty_env(cols, rows, grok_palette=grok_palette)
+        if freebuff:
+            env["TERM"] = "xterm-256color"
+            env["COLORTERM"] = "truecolor"
+            env["FORCE_COLOR"] = "1"
         try:
             os.execvpe(argv[0], argv, env)
         except OSError as exc:
@@ -360,6 +372,15 @@ class ConsoleServer:
         sess = Session(sid, cwd, argv, mode)
         self.sessions[sid] = sess
         return sess
+
+    def _session_cwd(self, from_id: str) -> str:
+        src = self.sessions.get(from_id)
+        if src and src.cwd and os.path.isdir(src.cwd):
+            return src.cwd
+        for sess in self.sessions.values():
+            if sess.cwd and os.path.isdir(sess.cwd):
+                return sess.cwd
+        return os.getcwd()
 
     async def start(self) -> None:
         self._server = await asyncio.start_server(
@@ -447,6 +468,45 @@ class ConsoleServer:
                     "ok": True,
                     "cwd": os.getcwd(),
                     "has_sound": clip_path().is_file(),
+                },
+            )
+            return
+        if method == "GET" and path == "/api/agent":
+            await self._send_json(writer, await asyncio.to_thread(agent_status))
+            return
+        if method == "POST" and path == "/api/agent":
+            try:
+                payload = json.loads(body.decode() or "{}")
+            except json.JSONDecodeError:
+                await self._send_status(writer, HTTPStatus.BAD_REQUEST)
+                return
+            provider = str(payload.get("provider") or "")
+            persist = bool(payload.get("persist", True))
+            await self._send_json(
+                writer, await asyncio.to_thread(select_provider, provider, persist)
+            )
+            return
+        if method == "POST" and path == "/api/session/switch":
+            try:
+                payload = json.loads(body.decode() or "{}")
+            except json.JSONDecodeError:
+                await self._send_status(writer, HTTPStatus.BAD_REQUEST)
+                return
+            provider = str(payload.get("provider") or "")
+            from_id = str(payload.get("from") or "")
+            prepared = await asyncio.to_thread(prepare_switched_session, provider)
+            if not prepared.get("ok"):
+                await self._send_json(writer, prepared)
+                return
+            cwd = self._session_cwd(from_id)
+            sess = self.create_session(cwd, prepared["argv"], prepared["mode"])
+            await self._send_json(
+                writer,
+                {
+                    "ok": True,
+                    "id": sess.id,
+                    "provider": prepared["provider"],
+                    "mode": prepared["mode"],
                 },
             )
             return
@@ -769,6 +829,7 @@ class ConsoleServer:
             cols,
             rows,
             grok_palette=sess.mode == "AGENT",
+            freebuff=sess.mode == "FREEBUFF",
         )
         sess.pid = pid
         sess.fd = fd
@@ -804,6 +865,311 @@ class ConsoleServer:
                 pass
             sess.pid = None
         self.sessions.pop(sess.id, None)
+
+
+def reset_agent_cache() -> None:
+    global _freebuff_cached, _freebuff_cached_ok
+    _freebuff_cached = None
+    _freebuff_cached_ok = False
+
+
+def agent_pref_path() -> Path:
+    return _state_dir() / "agent.json"
+
+
+def load_agent_provider() -> str:
+    try:
+        data = json.loads(agent_pref_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return PROVIDER_GROK
+    name = data.get("provider") if isinstance(data, dict) else None
+    if name in PROVIDERS:
+        return str(name)
+    return PROVIDER_GROK
+
+
+def save_agent_provider(name: str) -> None:
+    if name not in PROVIDERS:
+        return
+    path = agent_pref_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"provider": name}, indent=2) + "\n", encoding="utf-8")
+    if os.name != "nt":
+        tmp.chmod(0o600)
+    tmp.replace(path)
+
+
+def _node_exe() -> str | None:
+    return shutil.which("node") or shutil.which("node.exe")
+
+
+def _npm_exe() -> str | None:
+    return shutil.which("npm") or shutil.which("npm.cmd")
+
+
+def _argv_for_path(path: Path) -> list[str] | None:
+    if not path.is_file():
+        return None
+    suffix = path.suffix.lower()
+    if suffix in {".js", ".mjs", ".cjs"}:
+        node = _node_exe()
+        if not node:
+            return None
+        return [node, str(path)]
+    if os.name == "nt" and suffix in {".cmd", ".bat"}:
+        return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/c", str(path)]
+    return [str(path)]
+
+
+def _package_bin_script(pkg_dir: Path) -> Path | None:
+    meta_path = pkg_dir / "package.json"
+    if not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    bin_field = meta.get("bin") if isinstance(meta, dict) else None
+    rel: str | None = None
+    if isinstance(bin_field, str):
+        rel = bin_field
+    elif isinstance(bin_field, dict):
+        chosen = bin_field.get("freebuff")
+        if isinstance(chosen, str):
+            rel = chosen
+        else:
+            for value in bin_field.values():
+                if isinstance(value, str):
+                    rel = value
+                    break
+    if not rel:
+        return None
+    script = (pkg_dir / rel).resolve()
+    return script if script.is_file() else None
+
+
+def _launch_from_bin_dir(bin_dir: Path) -> list[str] | None:
+    node = _node_exe()
+    packages = [
+        bin_dir / "node_modules" / "freebuff",
+        bin_dir.parent / "lib" / "node_modules" / "freebuff",
+        bin_dir.parent / "node_modules" / "freebuff",
+    ]
+    for pkg in packages:
+        script = _package_bin_script(pkg)
+        if script and node:
+            return [node, str(script)]
+    for name in ("freebuff", "freebuff.exe", "freebuff.cmd", "freebuff.bat"):
+        argv = _argv_for_path(bin_dir / name)
+        if argv:
+            return argv
+    return None
+
+
+def _npm_cmd(args: list[str], timeout: float) -> Any:
+    import subprocess
+
+    npm = _npm_exe()
+    if not npm:
+        raise OSError("npm not found")
+    if os.name == "nt":
+        return subprocess.run(
+            subprocess.list2cmdline([npm, *args]),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            shell=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    return subprocess.run(
+        [npm, *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _npm_global_bin() -> Path | None:
+    import subprocess
+
+    if not _npm_exe():
+        return None
+    try:
+        proc = _npm_cmd(["prefix", "-g"], 30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+    if proc.returncode != 0 or not lines:
+        return None
+    root = Path(lines[-1])
+    if not root.is_dir():
+        return None
+    if os.name == "nt":
+        return root
+    bin_dir = root / "bin"
+    return bin_dir if bin_dir.is_dir() else root
+
+
+def _resolve_freebuff() -> list[str] | None:
+    override = os.environ.get("ADJUTANT_FREEBUFF")
+    if override:
+        return _argv_for_path(Path(override))
+    found = shutil.which("freebuff")
+    if found:
+        path = Path(found)
+        if os.name == "nt" and path.suffix.lower() in {".cmd", ".bat"}:
+            launched = _launch_from_bin_dir(path.parent)
+            if launched:
+                return launched
+        argv = _argv_for_path(path)
+        if argv:
+            return argv
+    bin_dir = _npm_global_bin()
+    if bin_dir is None:
+        return None
+    return _launch_from_bin_dir(bin_dir)
+
+
+def freebuff_argv() -> list[str] | None:
+    global _freebuff_cached, _freebuff_cached_ok
+    if _freebuff_cached_ok:
+        return list(_freebuff_cached) if _freebuff_cached else None
+    argv = _resolve_freebuff()
+    _freebuff_cached = argv
+    _freebuff_cached_ok = True
+    return list(argv) if argv else None
+
+
+def _proc_tail(proc: Any) -> str:
+    text = f"{getattr(proc, 'stderr', '') or ''}\n{getattr(proc, 'stdout', '') or ''}"
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return lines[-1][:300] if lines else ""
+
+
+def install_freebuff() -> dict[str, Any]:
+    """Install the freebuff CLI the first time Adjutant FB is selected.
+
+    The original A.UI install does not add this agent. Later selections reuse
+    the binary already on disk.
+    """
+    import subprocess
+
+    if freebuff_argv():
+        return {"ok": True, "installed": True, "already": True}
+    if not _npm_exe():
+        return {
+            "ok": False,
+            "installed": False,
+            "already": False,
+            "error": "Node.js npm is required to install freebuff",
+        }
+    print("adjutant: installing freebuff (npm install -g freebuff)", flush=True)
+    try:
+        proc = _npm_cmd(["install", "-g", "--no-fund", "--no-audit", "freebuff"], 600)
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "installed": False,
+            "already": False,
+            "error": "npm install -g freebuff timed out",
+        }
+    except OSError as exc:
+        return {"ok": False, "installed": False, "already": False, "error": str(exc)}
+    reset_agent_cache()
+    if proc.returncode != 0 or not freebuff_argv():
+        detail = _proc_tail(proc) or f"npm exited {proc.returncode}"
+        return {"ok": False, "installed": False, "already": False, "error": detail}
+    return {"ok": True, "installed": True, "already": False}
+
+
+def provider_command(provider: str) -> tuple[list[str], str] | None:
+    if provider == PROVIDER_FREEBUFF:
+        argv = freebuff_argv()
+        if not argv:
+            return None
+        return list(argv), "FREEBUFF"
+    if provider != PROVIDER_GROK:
+        return None
+    agent = agent_path()
+    if not agent:
+        return None
+    return [agent], "AGENT"
+
+
+def select_provider(provider: str, persist: bool = True) -> dict[str, Any]:
+    if provider not in PROVIDERS:
+        return {
+            "ok": False,
+            "provider": load_agent_provider(),
+            "error": "unknown coding agent",
+        }
+    with _agent_lock:
+        if provider == PROVIDER_FREEBUFF:
+            installed = install_freebuff()
+            if not installed.get("ok"):
+                installed["provider"] = load_agent_provider()
+                return installed
+            if persist:
+                save_agent_provider(PROVIDER_FREEBUFF)
+            return {
+                "ok": True,
+                "provider": PROVIDER_FREEBUFF,
+                "installed": True,
+                "already": bool(installed.get("already")),
+                "mode": "FREEBUFF",
+            }
+        if not agent_path():
+            return {
+                "ok": False,
+                "provider": load_agent_provider(),
+                "installed": False,
+                "error": "Grok Build is not installed",
+            }
+        if persist:
+            save_agent_provider(PROVIDER_GROK)
+        return {
+            "ok": True,
+            "provider": PROVIDER_GROK,
+            "installed": True,
+            "already": True,
+            "mode": "AGENT",
+        }
+
+
+def agent_status() -> dict[str, Any]:
+    provider = load_agent_provider()
+    freebuff_ready = freebuff_argv() is not None
+    if provider == PROVIDER_FREEBUFF and not freebuff_ready:
+        provider = PROVIDER_GROK
+    return {
+        "ok": True,
+        "provider": provider,
+        "freebuffInstalled": freebuff_ready,
+        "grokInstalled": agent_path() is not None,
+        "choices": [
+            {"id": PROVIDER_GROK, "label": "Grok (adjutant)"},
+            {"id": PROVIDER_FREEBUFF, "label": "Adjutant FB"},
+        ],
+    }
+
+
+def prepare_switched_session(provider: str) -> dict[str, Any]:
+    if provider not in PROVIDERS:
+        return {
+            "ok": False,
+            "error": "unknown coding agent",
+            "provider": load_agent_provider(),
+        }
+    cmd = provider_command(provider)
+    if cmd is None:
+        error = (
+            "freebuff is not installed"
+            if provider == PROVIDER_FREEBUFF
+            else "Grok Build is not installed"
+        )
+        return {"ok": False, "error": error, "provider": load_agent_provider()}
+    argv, mode = cmd
+    return {"ok": True, "provider": provider, "argv": list(argv), "mode": mode}
 
 
 def llamafile_base() -> str:
@@ -1437,6 +1803,11 @@ def build_argv(shell: bool, agent_args: list[str]) -> tuple[list[str], str]:
     if shell:
         sh = os.environ.get("SHELL") or "/bin/bash"
         return [sh], "SHELL"
+    if load_agent_provider() == PROVIDER_FREEBUFF:
+        cmd = provider_command(PROVIDER_FREEBUFF)
+        if cmd:
+            argv, mode = cmd
+            return [*argv, *agent_args], mode
     agent = agent_path()
     if not agent:
         raise SystemExit(
@@ -1496,7 +1867,7 @@ def main() -> None:
         return
     if args.version:
         ver_path = HERE / "VERSION"
-        ver = ver_path.read_text().strip() if ver_path.is_file() else "0.2.7"
+        ver = ver_path.read_text().strip() if ver_path.is_file() else "0.2.8"
         print(f"adjutant-ui {ver}")
         return
     if should_relaunch_elevated(args.elevated, is_elevated()):

@@ -641,6 +641,99 @@ main {
   outline: none;
 }
 
+.dock-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+#btn-agent {
+  text-transform: none;
+  letter-spacing: 0.08em;
+}
+
+.agent-dock {
+  position: relative;
+  display: flex;
+  align-items: center;
+  text-transform: none;
+}
+
+.agent-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--bezel);
+  border: 1px solid var(--line);
+  box-shadow: var(--glow);
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+.agent-menu[hidden] {
+  display: none;
+}
+
+.agent-choice {
+  appearance: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ice);
+  background: transparent;
+  border: 1px solid transparent;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  padding: 7px 10px;
+}
+
+.agent-choice:hover,
+.agent-choice:focus-visible {
+  color: var(--ice);
+  border-color: var(--line);
+  outline: none;
+}
+
+.agent-choice[aria-checked="true"] {
+  color: var(--bg);
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.agent-note {
+  color: var(--amber);
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  padding: 4px 8px 2px;
+  max-width: 260px;
+}
+
+#agent-install {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 8%;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+#agent-install:not([hidden]) {
+  display: flex;
+}
+
 #llama-wrap {
   position: absolute;
   inset: 0;
@@ -707,6 +800,54 @@ html.llama .dock-btn:disabled {
   font-size: 11px;
   animation: pulse 1.6s ease-in-out infinite;
 }
+
+html.fb {
+  --bg: #00040c;
+  --panel: #020814;
+  --bezel: #040c18;
+  --red: #3d8bff;
+  --red-2: #1a4f99;
+  --ice: #d6e6ff;
+  --muted: #7f9cc4;
+  --amber: #8eb6ff;
+  --danger: #6aa6ff;
+  --line: rgba(61, 139, 255, 0.45);
+  --line-dim: rgba(61, 139, 255, 0.16);
+  --glow: 0 0 12px rgba(61, 139, 255, 0.4);
+}
+
+html.fb body {
+  background: #00040c;
+}
+
+html.fb #crt {
+  background:
+    radial-gradient(1200px 700px at 50% -10%, rgba(61, 139, 255, 0.14), transparent 60%),
+    linear-gradient(180deg, #020814 0%, #00040c 100%);
+  box-shadow:
+    0 0 0 1px rgba(61, 139, 255, 0.34),
+    0 0 0 4px rgba(61, 139, 255, 0.08),
+    0 0 28px rgba(61, 139, 255, 0.14);
+}
+
+html.fb .bezel {
+  background:
+    linear-gradient(180deg, rgba(61, 139, 255, 0.08), transparent 18%),
+    var(--bezel);
+}
+
+html.fb #boot {
+  background: radial-gradient(circle at 50% 40%, rgba(61, 139, 255, 0.12), transparent 55%);
+}
+
+html.fb #pcb-hatch path { stroke: var(--red); }
+html.fb #via circle:first-child,
+html.fb #via-sm circle:first-child { fill: #1d5fbf; }
+html.fb #via circle:last-child,
+html.fb #via-sm circle:last-child { fill: #00040c; }
+html.fb #tp circle:first-child { stroke: var(--red); }
+html.fb #tp circle:last-child { fill: var(--red); }
+html.fb #pcb .pcb-fingers { fill: #8eb6ff; }
 
 html.llama {
   --bg: #000500;
